@@ -1,0 +1,129 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: feedback-ai-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-feedback_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-feedback_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-feedback_ai}
+    expose:
+      - "5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-feedback_user} -d ${POSTGRES_DB:-feedback_ai}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: feedback-ai-redis
+    expose:
+      - "6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ..
+      dockerfile: infra/docker/backend.Dockerfile
+    container_name: feedback-ai-backend
+    environment:
+      APP_NAME: ${APP_NAME:-AI Feedback Agent}
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DEBUG: ${DEBUG:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change-me-in-production-use-64-char-random-secret-key}
+      ALLOW_DEMO_AUTH: ${ALLOW_DEMO_AUTH:-true}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-feedback_user}:${POSTGRES_PASSWORD:-feedback_pass}@postgres:5432/${POSTGRES_DB:-feedback_ai}
+      SYNC_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-feedback_user}:${POSTGRES_PASSWORD:-feedback_pass}@postgres:5432/${POSTGRES_DB:-feedback_ai}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      DEMO_MODE: ${DEMO_MODE:-true}
+      TELEPHONY_PROVIDER: ${TELEPHONY_PROVIDER:-mock}
+      WHATSAPP_PROVIDER: ${WHATSAPP_PROVIDER:-mock}
+      STT_PROVIDER: ${STT_PROVIDER:-mock}
+      TTS_PROVIDER: ${TTS_PROVIDER:-mock}
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      MISTRAL_API_KEY: ${MISTRAL_API_KEY:-}
+      EXOTEL_ACCOUNT_SID: ${EXOTEL_ACCOUNT_SID:-}
+      EXOTEL_API_KEY: ${EXOTEL_API_KEY:-}
+      EXOTEL_API_TOKEN: ${EXOTEL_API_TOKEN:-}
+      EXOTEL_CALLER_ID: ${EXOTEL_CALLER_ID:-}
+      GUPSHUP_API_KEY: ${GUPSHUP_API_KEY:-}
+      GUPSHUP_APP_NAME: ${GUPSHUP_APP_NAME:-}
+      GUPSHUP_SOURCE_NUMBER: ${GUPSHUP_SOURCE_NUMBER:-}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  celery-worker:
+    build:
+      context: ..
+      dockerfile: infra/docker/backend.Dockerfile
+    container_name: feedback-ai-celery-worker
+    command: ["celery", "-A", "app.workers.celery_app", "worker", "--loglevel=info", "--concurrency=2"]
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-feedback_user}:${POSTGRES_PASSWORD:-feedback_pass}@postgres:5432/${POSTGRES_DB:-feedback_ai}
+      SYNC_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-feedback_user}:${POSTGRES_PASSWORD:-feedback_pass}@postgres:5432/${POSTGRES_DB:-feedback_ai}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      DEMO_MODE: ${DEMO_MODE:-true}
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      MISTRAL_API_KEY: ${MISTRAL_API_KEY:-}
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  celery-beat:
+    build:
+      context: ..
+      dockerfile: infra/docker/backend.Dockerfile
+    container_name: feedback-ai-celery-beat
+    command: ["celery", "-A", "app.workers.celery_app", "beat", "--loglevel=info"]
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-feedback_user}:${POSTGRES_PASSWORD:-feedback_pass}@postgres:5432/${POSTGRES_DB:-feedback_ai}
+      SYNC_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-feedback_user}:${POSTGRES_PASSWORD:-feedback_pass}@postgres:5432/${POSTGRES_DB:-feedback_ai}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: infra/docker/frontend.Dockerfile
+    container_name: feedback-ai-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
